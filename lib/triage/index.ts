@@ -75,12 +75,20 @@ function checklist(facts: Facts): Draft {
   const rows = items.flatMap(([field, en]) => {
     const raw = facts[field]
     if (!raw) return []
+    if (field === 'repro') {
+      if (facts.steps) return []
+      return [
+        [
+          '- 在原帖或作者回复中查看复现示例，核对能否重现报告中的现象。',
+          '- Review the author’s reproduction in the issue and check whether the reported behavior occurs.',
+        ],
+      ]
+    }
     const text = raw.replace(/https?:\/\/\S+/gi, '')
     const value = sanitizeChecklist(
       field === 'version' ? text.replace(/(\w)@(?=v?\d+\.\d)/g, '$1 ') : text,
     ).trim()
     if (!value || /duplicate of/i.test(value)) return []
-    if (field === 'repro') return []
     return [['- ' + labels[field] + '　' + value, '- ' + en + '  ' + value]]
   })
   return {

@@ -64,6 +64,9 @@ describe('回复中有致谢时，仍按实际附带的材料判断', () => {
     const result = review(report, request, post(2, 'author', 'Thanks!\n\n' + demo))
     expect(result.fields.find((f) => f.name === '复现示例')?.detail).toBe(demo)
     expect(result.action).toBe('reproduce')
+    expect(result.draft?.zh).toContain('复现示例')
+    expect(result.draft?.en).toMatch(/reproduction/i)
+    expect(result.draft?.en).not.toContain('https://')
   })
 
   it('D04 致谢并附截图时应人工核对', () => {

@@ -315,6 +315,8 @@ try {
     assert.notEqual(trace.updated.action, '等待作者补充', '已识别复现链接，不应继续等待')
     assert.equal(trace.updated.action, '用补充材料复测')
     assert(await p.locator('.trail a[href$="#issuecomment-2"]').count())
+    assert.match(trace.updated.editor, /reproduction/i)
+    assert.doesNotMatch(trace.updated.editor, /https?:\/\//)
     await screenshot('P09-replied')
   })
   await scenario('P10-opposite-intent', short, async ({ p, button, record, trace }) => {
