@@ -153,7 +153,10 @@ export async function get<T>(
   opts.signal.throwIfAborted()
   const key = keyFor(path, opts.revision)
   const cached = cache.get(key)
-  if (!opts.force && cached && cached.expires > Date.now()) {
+  // Expire before starting a refresh. Concurrent readers join it, and a
+  // failure or cancellation leaves the old value available only to peek().
+  if (opts.force && cached) cached.expires = 0
+  if (cached && cached.expires > Date.now()) {
     cache.delete(key)
     cache.set(key, cached)
     return cached.value as T

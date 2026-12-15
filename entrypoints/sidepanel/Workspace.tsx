@@ -170,7 +170,7 @@ function Related({ review, demo }: { review: Review; demo?: Scenario }) {
               onChange={(e) => setTerms(e.target.value)}
             />
           )}
-          <button disabled={!!busy || !query.trim()} className="secondary">
+          <button disabled={!!busy || !!review.error || !query.trim()} className="secondary">
             <Search />
             换一种搜法
           </button>
@@ -214,7 +214,7 @@ function Checks({ review, demo }: { review: Review; demo?: Scenario }) {
         </p>
       ) : (
         !demo && (
-          <button className="secondary" disabled={!!busy} onClick={review.template}>
+          <button className="secondary" disabled={!!busy || !!review.error} onClick={review.template}>
             <FileCheck2 />
             {busy === 'template' ? '正在读取表单…' : '检查仓库表单'}
           </button>
@@ -244,7 +244,7 @@ function Document({ review, context }: { review: Review; context: Props }) {
   const text = edit?.text ?? draft?.[lang] ?? ''
   const version = revision(review, lang)
   const changed = !!edit && edit.version !== version
-  const risk = draftRisk(text, review.confirmed)
+  const risk = draftRisk(text, review.confirmed, draft?.purpose)
   const valid = useRef(false)
   const enabled = !!draft && !!text.trim() && !changed && !busy && !review.error && visible
   useEffect(() => {
@@ -262,8 +262,11 @@ function Document({ review, context }: { review: Review; context: Props }) {
     return () => clearTimeout(timer)
   }, [notice])
   const area = useRef<HTMLTextAreaElement>(null)
-  function revise(value?: string) {
-    setEdits((old) => ({ ...old, [lang]: value === undefined ? undefined : { text: value, version } }))
+  function revise(value?: string, reviewedVersion = version) {
+    setEdits((old) => ({
+      ...old,
+      [lang]: value === undefined ? undefined : { text: value, version: reviewedVersion },
+    }))
   }
   async function copy() {
     if (!demo && (!seen || Date.now() - seen > 60000)) {
@@ -337,6 +340,11 @@ function Document({ review, context }: { review: Review; context: Props }) {
           ))}
         </div>
       </section>
+      {review.formHint && (
+        <p className="warning" role="status">
+          {review.formHint}
+        </p>
+      )}
       {review.hint && (
         <p className="warning" role="status">
           {review.hint}
@@ -346,7 +354,7 @@ function Document({ review, context }: { review: Review; context: Props }) {
       {(draft || !!Object.keys(edits).some((k) => edits[k as Lang])) && (
         <section className="writing">
           <div className="between">
-            <h2>{!draft ? '保留的编辑' : draft.purpose === 'reply' ? '回复草稿' : '复测清单'}</h2>
+            <h2>{!draft || changed ? '保留的编辑' : draft.purpose === 'reply' ? '回复草稿' : '复测清单'}</h2>
             <div className="lang">
               {(['zh', 'en'] as const).map((l) => (
                 <button key={l} aria-pressed={lang === l} onClick={() => setLang(l)}>
@@ -377,7 +385,7 @@ function Document({ review, context }: { review: Review; context: Props }) {
             rows={draft?.purpose === 'checklist' ? 7 : 4}
             spellCheck={false}
             value={text}
-            onChange={(e) => revise(e.target.value)}
+            onChange={(e) => revise(e.target.value, edit?.version)}
           />
           {risk && (
             <p role="alert" className="warning">
@@ -467,7 +475,7 @@ export function Workspace(props: Props) {
       {error && (
         <div role="alert" className="warning">
           {error} {snapshot && '以下是上次读取的内容，暂不可复制。'}
-          <button className="link" onClick={review.refresh}>
+          <button className="link" disabled={!!busy} onClick={review.refresh}>
             重新读取
           </button>
         </div>

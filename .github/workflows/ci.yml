@@ -23,9 +23,11 @@ jobs:
       - run: pnpm format:check
       - run: pnpm typecheck
       - run: pnpm test:run
+      - run: pnpm test:qa
       - run: pnpm zip
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm test:e2e
+      - run: pnpm test:panel
       - uses: actions/upload-artifact@v4
         with:
           name: issuelens-chrome

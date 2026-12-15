@@ -1,17 +1,14 @@
+import { errorCode } from '../diagnostic'
 import type { Issue } from '../types'
 import { clean, similarity, words, type Score } from './text'
 
-type Signal = { key: string; terms: string; part?: string }
+type Signal = { key: string; terms: string; part?: string; at: number }
 
 // Error codes are high-precision only in the *main* diagnostic. Common class
 // names such as TypeError are not treated as stable signatures on their own.
 function diagnostic(line: string): Signal | undefined {
-  const code = line.match(
-    /\b(?:E[A-Z]{3,24}|(?:ERR|E|[A-Z]{2,12}_ERR)_[A-Z0-9_]{2,26}|(?:TS|CS|NG|E)\d{3,5})\b/,
-  )?.[0]
-  if (code && !/^(ERRORS?|EXAMPLE|EXPECTED|EXCEPTION|ENVIRONMENT|EXPERIMENTAL)$/.test(code)) {
-    return { key: code, terms: code }
-  }
+  const code = errorCode(line)
+  if (code) return { key: code[0], terms: code[0], at: code.index }
 
   // Extract invariant portions of the compiler warning, omitting module names
   // and the variable-length list of source paths from the query.
@@ -20,6 +17,7 @@ function diagnostic(line: string): Signal | undefined {
   )
   if (unused?.[1] && unused[3])
     return {
+      at: unused.index ?? 0,
       key: unused[1].toLowerCase() + ' … ' + unused[3].toLowerCase(),
       terms: '"' + unused[1] + '" "' + unused[3] + '"',
       part: unused[2] === '[package]' ? undefined : unused[2],
@@ -29,17 +27,39 @@ function diagnostic(line: string): Signal | undefined {
   )
   const raw =
     hint?.[0] ?? line.match(/\b(?:[a-z]*error|warning|exception|panic|fatal)\s*:\s*([a-z][\w -]{7,78})/i)?.[1]
-  const phrase = raw?.trim().split(/\s+/).slice(0, 6).join(' ').toLowerCase()
-  if (phrase && phrase.split(' ').length >= 2 && !/\b(?:and|or|not)\b$/i.test(phrase)) {
+  if (!raw) return
+  const phrase = raw.trim().split(/\s+/).slice(0, 6).join(' ').toLowerCase()
+  if (phrase.split(' ').length >= 2 && !/\b(?:and|or|not)\b$/i.test(phrase)) {
     const part = line.match(/(?:module|import|property|reading)\s+['"`]([\w.-]+)['"`]/i)?.[1]
-    return { key: phrase, terms: '"' + phrase + '"', part }
+    return { key: phrase, terms: '"' + phrase + '"', part, at: line.indexOf(raw) }
   }
 }
 
-function phase(text: string) {
-  if (/\b(?:vite|pnpm|npm run|yarn) build\b|during build|构建时/i.test(text)) return '构建'
-  if (/\b(?:dev server|npm run dev|pnpm dev|yarn dev)\b|开发服务器/i.test(text)) return '开发服务'
-  if (/\b(?:at runtime|runtime error)\b|运行时/i.test(text)) return '运行'
+const phases = [
+  ['构建', /\b(?:(?:vite|pnpm|npm run|yarn) build|during (?:the )?build|build error)\b|构建时|构建阶段/gi],
+  ['开发服务', /\b(?:dev server|npm run dev|pnpm dev|yarn dev)\b|开发服务器/gi],
+  ['运行', /\b(?:at runtime|runtime error|during runtime)\b|运行时/gi],
+] as const
+
+// Bind the phase to the nearest diagnostic context. A successful command
+// elsewhere in the report is not the phase of the failure.
+function phase(text: string, at: number) {
+  let nearest: string | undefined
+  let distance = 200
+  const start = Math.max(0, at - distance)
+  const nearby = text.slice(start, at + distance)
+  for (const [name, pattern] of phases) {
+    for (const marker of nearby.matchAll(pattern)) {
+      const end = marker.index + marker[0].length
+      if (/^[ \t]*(?:succeeds?\b|succeeded\b|passed\b|works\b|成功)/i.test(nearby.slice(end))) continue
+      const gap = Math.max(marker.index + start - at, at - start - end, 0)
+      if (gap < distance) {
+        nearest = name
+        distance = gap
+      }
+    }
+  }
+  return nearest
 }
 
 function evidence(issue: Issue) {
@@ -49,11 +69,12 @@ function evidence(issue: Issue) {
       .replace(/\b(vue|react|node|vite|typescript)@(?=\d+\.\d+\.\d+\b)/gi, '$1 '),
   )
   const main = text.split(/^#{1,6}\s*(?:logs?|附加日志|系统信息|system info)\s*$/im, 1)[0] ?? ''
-  const first = (lines: string) => {
-    for (const line of lines.split(/\r?\n/)) {
-      const value = diagnostic(line.slice(0, 512))
-      if (value) return value
-    }
+  let primary: Signal | undefined
+  for (const line of main.matchAll(/[^\r\n]+/g)) {
+    const value = diagnostic(line[0].slice(0, 512))
+    if (!value) continue
+    primary = { ...value, at: line.index + value.at }
+    break
   }
   const versions = new Map<string, string>()
   const pattern =
@@ -63,7 +84,7 @@ function evidence(issue: Issue) {
   }
   const platform = text.match(/\b(?:linux|macos|windows|android|ios)\b/i)?.[0]
   const symbols = words(main.slice(0, 2400)).filter((token) => /[a-z][A-Z]|[_-][a-z]/.test(token))
-  return { text, primary: first(main), phase: phase(main), versions, platform, symbols }
+  return { text, primary, phase: primary && phase(main, primary.at), versions, platform, symbols }
 }
 
 export function bugTerms(issue: Issue) {

@@ -1,4 +1,5 @@
 import MarkdownIt from 'markdown-it'
+import { errorCode } from '../diagnostic'
 import type { Issue, Kind } from '../types'
 
 const markdown = new MarkdownIt('commonmark', { html: false, linkify: false })
@@ -13,15 +14,28 @@ export const labels = {
   logs: '报错与日志',
 }
 export type Field = keyof typeof labels
-export type Facts = Partial<Record<Field, string>>
+const tools = [
+  'Node',
+  'npm',
+  'pnpm',
+  'yarn',
+  'TypeScript',
+  'Vite',
+  'Vue',
+  'React',
+  'Python',
+  'Rollup',
+] as const
+type ToolVersion = `${(typeof tools)[number]} version`
+export type Requirement = Field | ToolVersion
+export type Facts = Partial<Record<Requirement, string>>
 export type Material = {
   facts: Facts
   voice: string
   text: string
   headings: string[]
   sections: Map<string, string>
-  hasCode: boolean
-  hasImage: boolean
+  hasAttachment: boolean
 }
 
 const empty =
@@ -36,12 +50,12 @@ const headingPatterns: [Field, RegExp][] = [
   ['version', /version|版本/i],
 ]
 const versionPattern =
-  /(?:\b(?:version|[a-z][\w.-]{1,25}(?:\s+version)?|node\.js)|版本)(?:[:：@ =^~]*v?)\d+\.\d+(?:\.[\dx]+)?(?:-[\w.-]+)?|\bv\d+\.\d+(?:\.[\dx]+)?/i
+  /(?:\b(?:version|[a-z][\w.-]{1,25}(?:\s+version|\s*版本)?)|版本)(?:[:：@ =^~]*v?)\d+\.\d+(?:\.[\dx]+)?(?:-[\w.-]+)?|\bv\d+\.\d+(?:\.[\dx]+)?/gi
 const envPattern = /\b(?:windows|linux|macos|os x|ubuntu|debian|android|ios|firefox|chrome|safari|edge)\b/i
 const diagnostic =
-  /\b(?:[A-Za-z]*Error(?:\s*:|\s+at\b)|[A-Z_]*ERR_[A-Z_]+|E[A-Z]{4,}|exception\b|\[?warn(?:ing)?\]?:|[a-z]+ is not a function|port is already in use|imported from external module|cannot find module|build was canceled)|报错[：:]|错误[：:]|异常[：:]/
+  /\b(?:[A-Za-z]*Error(?:\s*:|\s+at\b)|exception\b|\[?warn(?:ing)?\]?:|[a-z]+ is not a function|port is already in use|imported from external module|cannot find module|build was canceled)|报错[：:]|错误[：:]|异常[：:]/
 const stepsPattern =
-  /(?:\b(?:npm|pnpm|yarn|bun|npx)\s+(?:run |install|start|dev|build|test)|\b(?:steps? to reproduce|click|press|double-click|navigate to|open the|run the|run `|execute `)\b|点击|运行|执行|按下|重现方法|依次打开|启动命令)/i
+  /(?:\b(?:npm|pnpm|yarn|bun|npx)\s+(?:run |install|add\b|start|dev|build|test)|\b(?:steps? to reproduce|click|press|double-click|navigate to|open the|run the|run `|execute `)\b|点击|运行|执行|按下|重现方法|依次打开|启动命令)/i
 const placeholder =
   /^(?:reproduction url|your (?:code|steps) here|paste (?:logs?|here)|https?:\/\/(?:example\.com|vite\.new)\/?)$/i
 
@@ -57,6 +71,32 @@ function unfilled(value: string) {
 
 export function aliasOf(title: string): Field | undefined {
   return headingPatterns.find(([, pattern]) => pattern.test(title))?.[0]
+}
+
+// Use the same keys for form fields, questions and answers. Generic "version"
+// requests can use any version, but a Vite release cannot answer a Node request.
+const toolPatterns = tools.map((name) => ({
+  key: `${name} version` as const,
+  pattern: new RegExp('(?<![\\w-])' + name + '(?![\\w-])', 'i'),
+}))
+export function versionFields(text: string): (ToolVersion | 'version')[] {
+  const targets = toolPatterns.filter(({ pattern }) => pattern.test(text))
+  return targets.length ? targets.map(({ key }) => key) : ['version']
+}
+
+export function isToolVersion(field: Requirement): field is ToolVersion {
+  return field.endsWith(' version')
+}
+
+export function fieldLabel(field: Requirement) {
+  return isToolVersion(field) ? field.replace(' version', ' 版本') : labels[field]
+}
+
+export function versionSummary(facts: Facts) {
+  const values = Object.entries(facts)
+    .filter(([key]) => key === 'version' || key.endsWith(' version'))
+    .map(([, value]) => value)
+  return values.length ? compact([...new Set(values)].join(' · ')) : undefined
 }
 
 function isDemo(url: string, underRepro: boolean) {
@@ -78,9 +118,9 @@ function isDemo(url: string, underRepro: boolean) {
   }
 }
 
-/** Tease apart authored prose and diagnostic content. A quoted log is useful,
- * but a quote of a maintainer's request isn't another request. */
-export function extract(body: string): Material {
+/** Quoted diagnostics can describe the original report. In a reply they
+ * aren't new evidence from the author, just as quotes aren't new requests. */
+export function extract(body: string, source: 'report' | 'comment' = 'report'): Material {
   const facts: Facts = {}
   const prose: string[] = []
   const text: string[] = []
@@ -90,7 +130,10 @@ export function extract(body: string): Material {
   let heading = ''
   let inHeading = false
   let hasCode = false
-  let hasImage = false
+  let hasAttachment = false
+  const steps: string[] = []
+  let orderedDepth = 0
+  let ordered: string[] = []
   const tokens = markdown.parse(body.replace(/<!--[\s\S]*?-->/g, ''), {})
   for (const token of tokens) {
     switch (token.type) {
@@ -99,6 +142,14 @@ export function extract(body: string): Material {
         continue
       case 'blockquote_close':
         quote--
+        continue
+      case 'ordered_list_open':
+        if (orderedDepth === 0) ordered = []
+        orderedDepth++
+        continue
+      case 'ordered_list_close':
+        orderedDepth--
+        if (orderedDepth === 0 && ordered.some((line) => stepsPattern.test(line))) steps.push(...ordered)
         continue
       case 'heading_open':
         inHeading = true
@@ -113,7 +164,7 @@ export function extract(body: string): Material {
     // GitHub often embeds pasted screenshots as HTML. Do not treat an image's
     // URL, dimensions or alt attribute as prose or a reproduction link.
     if (!code && !quote && /<img\b[^>]*>/i.test(raw)) {
-      hasImage = true
+      hasAttachment = true
       raw = raw.replace(/<img\b[^>]*>/gi, ' ').trim()
     }
     if (inHeading) {
@@ -132,15 +183,33 @@ export function extract(body: string): Material {
     if (!lines.length) continue
     const first = lines[0]!
     const field = aliasOf(heading)
-    const error = lines.find((line) => diagnostic.test(line) || /(?:error|warning): /i.test(line))
-    if (error) facts.logs ??= compact(error)
+    const error = lines.find(
+      (line) => diagnostic.test(line) || /(?:error|warning): /i.test(line) || errorCode(line),
+    )
+    if (error && (!quote || source === 'report')) facts.logs ??= compact(error)
     if (quote) continue
 
-    if (token.children?.some((c) => c.type === 'image')) hasImage = true
+    if (
+      code ||
+      token.children?.some((c) => c.type === 'image' || c.type === 'link_open') ||
+      /https?:\/\//i.test(raw)
+    )
+      hasAttachment = true
     const desc = value.replace(/!\[[^\]]*\]\([^)]*\)/g, '').trim()
     if (!desc) continue
     if (heading) sections.set(heading.toLowerCase(), compact(desc))
-    if (field && field !== 'repro') facts[field] ??= compact(first)
+    if ((field === 'steps' || (!field && orderedDepth)) && (!code || stepsPattern.test(first))) {
+      const sequence = field === 'steps' ? steps : ordered
+      for (const line of lines) {
+        if (/^(?:expected|actual|预期(?:结果)?|实际(?:结果|表现)?)\s*[:：]/i.test(line)) break
+        sequence.push(line)
+      }
+    } else if (field === 'version') {
+      const [key] = versionFields(heading)
+      if (key && key !== 'version' && /^v?\d+(?:\.\d+)*(?:[-+][\w.-]+)?$/i.test(first))
+        facts[key] ??= key.replace(' version', ' ') + first
+      else if (!versionFields(first).some(isToolVersion)) facts.version ??= compact(first)
+    } else if (field && field !== 'repro' && field !== 'steps') facts[field] ??= compact(first)
     if (!code) {
       // Commands in fenced blocks are data. Inline markup remains useful for field names.
       prose.push(desc.replace(/\[([^\]]+)\]\([^)]+\)|https?:\/\/\S+/g, '$1'))
@@ -160,8 +229,10 @@ export function extract(body: string): Material {
     }
 
     for (const line of lines) {
-      const version = line.match(versionPattern)?.[0]
-      if (version) facts.version ??= compact(version)
+      for (const [version] of line.matchAll(versionPattern)) {
+        const [key] = versionFields(version)
+        if (key) facts[key] ??= compact(version)
+      }
       if (envPattern.test(line)) facts.env ??= compact(line)
       if (stepsPattern.test(line)) facts.steps ??= compact(line)
       // A supplementary report often gives both observations on one line.
@@ -177,9 +248,10 @@ export function extract(body: string): Material {
       }
     }
   }
+  if (steps.length) facts.steps = compact(steps.join(' → '), 300)
   if (hasCode && facts.steps && !facts.repro) facts.repro = '代码块与运行步骤'
   if (facts.logs) facts.actual ??= facts.logs
-  return { facts, voice: prose.join('\n'), text: text.join('\n'), headings, sections, hasCode, hasImage }
+  return { facts, voice: prose.join('\n'), text: text.join('\n'), headings, sections, hasAttachment }
 }
 
 function explicitKind(value: string): Kind | undefined {

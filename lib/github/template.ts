@@ -1,5 +1,6 @@
 import { parse } from 'yaml'
 import { z } from 'zod'
+import { extract } from '../triage/material'
 import type { Issue, Snapshot } from '../types'
 import { get, GitHubError } from './client'
 import { repoPath } from './repo'
@@ -31,7 +32,7 @@ const formSchema = z.object({
     .max(150),
 })
 
-function select(entries: z.infer<typeof entrySchema>[], issue: Issue) {
+function select(entries: z.infer<typeof entrySchema>[], issue: Issue, headings: Set<string>) {
   const files = entries.filter(
     (e) =>
       e.type === 'file' &&
@@ -40,9 +41,7 @@ function select(entries: z.infer<typeof entrySchema>[], issue: Issue) {
       !/^config\.ya?ml$/i.test(e.name) &&
       e.path === '.github/ISSUE_TEMPLATE/' + e.name,
   )
-  const context = [issue.type, ...issue.labels, issue.title, ...(issue.body.match(/^#{1,6}\s+.+/gm) ?? [])]
-    .join(' ')
-    .replaceAll('_', ' ')
+  const context = [issue.type, ...issue.labels, issue.title, ...headings].join(' ').replaceAll('_', ' ')
   const bug = /\b(bug|regression|steps to reproduce)\b|故障|复现步骤/i.test(context)
   const feature = /\b(feature|enhancement|proposed solution)\b|功能请求|功能建议/i.test(context)
   if (bug && feature) return
@@ -67,11 +66,13 @@ function normalize(name: string) {
 // Require concrete Markdown heading overlap, even for an unambiguous file name.
 export async function loadTemplate(issue: Issue, signal: AbortSignal): Promise<Snapshot['template']> {
   const path = repoPath(issue) + '/contents/'
+  const headings = new Set(extract(issue.body).headings.map(normalize))
+  if (!headings.size) return
   try {
     const files = await get(path + '.github/ISSUE_TEMPLATE', { signal, seconds: 1800 }, (raw) =>
       z.array(entrySchema).parse(raw),
     )
-    const chosen = select(files, issue)
+    const chosen = select(files, issue, headings)
     if (!chosen) return
     const data = await get(path + chosen.path, { signal, revision: chosen.sha, seconds: 1800 }, (raw) => {
       const file = fileSchema.parse(raw)
@@ -99,7 +100,6 @@ export async function loadTemplate(issue: Issue, signal: AbortSignal): Promise<S
       }
     })
     if (!data) return
-    const headings = new Set([...issue.body.matchAll(/^#{1,6}[ \t]+(.+)$/gm)].map((m) => normalize(m[1]!)))
     const matched = data.fields.filter((f) => headings.has(normalize(f.name)))
     if (matched.length < Math.max(1, Math.ceil(data.fields.length / 2))) return
     const required = data.fields.filter((f) => f.required).map((f) => f.name)

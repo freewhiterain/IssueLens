@@ -34,6 +34,16 @@ const completion = z.object({
   tool_calls: z.array(z.never()).max(0).nullish(),
 })
 
+const homePrefix = /(?:[a-z]:[\\/]+users[\\/]+|\/(?:users|home)\/)/.source
+// Match the closing quote of the same pair, or stop at a truncated excerpt's line end.
+const quotedDirectory = new RegExp(
+  ['""', "''", '``', '“”', '‘’']
+    .map(([open, close]) => open + homePrefix + '[^\\r\\n]*?(?:' + close + '|(?=\\r?$))')
+    .join('|'),
+  'gim',
+)
+const directory = new RegExp(homePrefix + /(?:[^\r\n"'`\\/:]+[\\/]+)?\S+/.source, 'gi')
+
 export function redact(text: string) {
   // Mask values before replacing shorter fragments such as individual tokens.
   return text
@@ -43,7 +53,8 @@ export function redact(text: string) {
     )
     .replace(/https?:\/\/[^\s\])]+/gi, '[链接]')
     .replace(/\b[\w.+-]+@[\w.-]+\.[a-z]+/gi, '[邮箱]')
-    .replace(/(?:[a-z]:[\\/]users[\\/]|\/(?:users|home)\/)[^\s]+/gi, '[目录]')
+    .replace(quotedDirectory, '[目录]')
+    .replace(directory, '[目录]')
     .replace(/\bbearer\s+\S+|\b(?:gh[oprsu]_|github_pat_|sk-)[\w-]+|\b[\w+-]{32,}\b/gi, '[隐藏]')
 }
 

@@ -1,14 +1,19 @@
 import type { Analysis, Comment, Evidence, Issue, Kind, Match, Snapshot } from '../types'
+import { sanitizeChecklist } from '../drafts/check'
 import { readDiscussion } from './discussion'
 import {
   aliasOf,
   classify,
   compact,
   extract,
+  fieldLabel,
+  isToolVersion,
   labels,
+  versionFields,
   type Facts,
   type Field,
   type Material,
+  type Requirement,
 } from './material'
 
 export function inferKind(issue: Issue): Kind {
@@ -37,8 +42,10 @@ const requests: Record<Field, [string, string]> = {
   actual: ['实际发生的情况', 'what actually happens'],
 }
 
-function question(fields: Field[], text: string): Draft {
-  const items = fields.slice(0, 2).map((field) => requests[field])
+function question(fields: Requirement[], text: string): Draft {
+  const items = fields
+    .slice(0, 2)
+    .map((field) => (isToolVersion(field) ? [fieldLabel(field) + '号', 'the ' + field] : requests[field]))
   if (fields.includes('steps') && /(?:second|two|另一个|第二个|两个).{0,18}(?:server|服务)/i.test(text)) {
     items[fields.indexOf('steps')] = [
       '两个服务的启动命令和端口配置',
@@ -68,11 +75,10 @@ function checklist(facts: Facts): Draft {
   const rows = items.flatMap(([field, en]) => {
     const raw = facts[field]
     if (!raw) return []
-    const value = raw
-      .replace(/https?:\/\/\S+/gi, '')
-      .replace(/(\w)@(?=v?\d+\.\d)/g, '$1 ')
-      .replace(/@\S+|#\d+/g, '')
-      .trim()
+    const text = raw.replace(/https?:\/\/\S+/gi, '')
+    const value = sanitizeChecklist(
+      field === 'version' ? text.replace(/(\w)@(?=v?\d+\.\d)/g, '$1 ') : text,
+    ).trim()
     if (!value || /duplicate of/i.test(value)) return []
     if (field === 'repro') return []
     return [['- ' + labels[field] + '　' + value, '- ' + en + '  ' + value]]
@@ -106,10 +112,13 @@ function association(number: number, kind: Kind): Draft {
 }
 
 function requiredFields(initial: Material, snapshot: Snapshot) {
-  const required = new Set<Field>()
+  const required = new Set<Requirement>()
   for (const name of snapshot.template?.required ?? []) {
     const field = aliasOf(name)
-    if (field && !initial.sections.has(name.toLowerCase().trim())) required.add(field)
+    if (!field || initial.sections.has(name.toLowerCase().trim())) continue
+    if (field === 'version') {
+      for (const key of versionFields(name)) required.add(key)
+    } else required.add(field)
   }
   return required
 }
@@ -138,7 +147,10 @@ export function analyze(snapshot: Snapshot, matches: Match[], override?: Kind, c
   const { issue } = snapshot
   const initial = extract(issue.body)
   const kind = override ?? classify(issue, initial)
-  const { facts, request, supplement, conflict, maintainer, revision } = readDiscussion(snapshot, initial)
+  const { facts, request, supplements, answered, conflict, maintainer, revision } = readDiscussion(
+    snapshot,
+    initial,
+  )
   const complete = snapshot.complete && snapshot.comments.length === issue.count
   const fields = describeFields(kind, facts, initial, complete)
   const proposed = kind === 'feature' ? fields.find((f) => f.name === '预期效果')?.detail : undefined
@@ -170,6 +182,7 @@ export function analyze(snapshot: Snapshot, matches: Match[], override?: Kind, c
         .replace(/`/g, '') || c.body,
     ),
   })
+  const prompt = (c: Comment) => comment(c, c.role === 'bot' ? '仓库机器人' : '项目成员')
   function result(
     action: Analysis['action'],
     headline: string,
@@ -214,8 +227,8 @@ export function analyze(snapshot: Snapshot, matches: Match[], override?: Kind, c
     ])
   }
   if (request) {
-    const prompt = comment(request.source, request.source.role === 'bot' ? '仓库机器人' : '项目成员')
-    const missing = [...request.fields].map((f) => labels[f]).join('、')
+    const prompts = [...new Set(request.fields.values())].map(prompt)
+    const missing = [...request.fields.keys()].map(fieldLabel).join('、')
     if (revision || request.reply || conflict) {
       const c = revision ?? request.reply ?? conflict!
       return result(
@@ -225,13 +238,15 @@ export function analyze(snapshot: Snapshot, matches: Match[], override?: Kind, c
           '请核对' +
           missing +
           '是否已补齐，暂缓追问。',
-        [prompt, comment(c, c.role === 'author' ? '作者回复' : '其他用户'), original],
+        [...prompts.slice(0, 2), comment(c, c.role === 'author' ? '作者回复' : '其他用户'), original],
       )
     }
-    return result('wait_for_author', '等待作者补充', '已有人询问' + missing + '，暂时无需再次追问。', [
-      original,
-      prompt,
-    ])
+    return result(
+      'wait_for_author',
+      '等待作者补充',
+      '已有人询问' + missing + '，暂时无需再次追问。',
+      prompts.length < 3 ? [original, ...prompts] : prompts,
+    )
   }
   const candidate =
     matches.find((m) => m.tier === 'compare' && m.issue.number === confirmed) ??
@@ -267,12 +282,12 @@ export function analyze(snapshot: Snapshot, matches: Match[], override?: Kind, c
   }
 
   const evidence = [original]
-  if (supplement) evidence.push(comment(supplement, '作者补充'))
-  if (facts.logs && !supplement) {
+  if (supplements.length) evidence.push(...supplements.slice(0, 2).map((c) => comment(c, '作者补充')))
+  if (facts.logs && !supplements.length) {
     evidence[0] = { ...original, label: '当前报错', excerpt: facts.logs }
   }
 
-  const needed = new Set<Field>()
+  const needed = new Set<Requirement>()
   if (!facts.steps && !facts.repro) {
     needed.add('repro')
     needed.add('steps')
@@ -287,7 +302,7 @@ export function analyze(snapshot: Snapshot, matches: Match[], override?: Kind, c
   const missingRequired = [...requiredFields(initial, snapshot)].filter((field) => !facts[field])
   if (snapshot.template && missingRequired.length) {
     for (const field of missingRequired) needed.add(field)
-    evidence.push({
+    evidence.splice(1, 0, {
       id: 'template',
       label: '仓库必填项',
       excerpt: snapshot.template.required.join(' · '),
@@ -296,7 +311,7 @@ export function analyze(snapshot: Snapshot, matches: Match[], override?: Kind, c
   }
   if (needed.size) {
     const fields = [...needed].slice(0, 2)
-    const list = fields.map((field) => labels[field]).join('、')
+    const list = fields.map(fieldLabel).join('、')
     return result(
       'ask_for_info',
       fields.includes('repro') ? '请作者提供最小复现' : '请作者补充关键信息',
@@ -305,12 +320,10 @@ export function analyze(snapshot: Snapshot, matches: Match[], override?: Kind, c
       question(fields, initial.voice),
     )
   }
-  if (supplement && maintainer && maintainer.created < supplement.created) {
-    evidence.splice(1, 0, comment(maintainer, '项目成员'))
-  }
+  if (answered && supplements.length < 2) evidence.splice(1, 0, prompt(answered))
   return result(
     'reproduce',
-    supplement ? '用补充材料复测' : '按报告尝试复现',
+    supplements.length || answered ? '用补充材料复测' : '按报告尝试复现',
     '已有可供验证的材料。记录实际表现，并与作者的预期对照。',
     evidence,
     checklist(facts),

@@ -33,20 +33,75 @@ const targets: Record<string, RegExp> = {
   按名称: /alphabetically|by name|按名称/i,
 }
 
+type Term = { key: string; pattern: RegExp; token: string; at: number }
+
 function detect(text: string, vocabulary: Record<string, RegExp>) {
+  let first: Term | undefined
   for (const [key, pattern] of Object.entries(vocabulary)) {
-    const token = text.match(pattern)?.[0]
-    if (token) return { key, pattern, token: token.toLowerCase() }
+    const match = pattern.exec(text)
+    if (match && (!first || match.index < first.at))
+      first = { key, pattern, token: match[0].toLowerCase(), at: match.index }
   }
+  return first
+}
+
+// Prefer the noun acted on. In "export repository comments" the repository
+// qualifies comments, while in "export comments from a repository" it is a location.
+function subjectIn(text: string, action?: Term) {
+  const after = action ? text.slice(action.at + action.token.length) : ''
+  const direct = after.split(/[.,;，。；\n]|\b(?:from|to|into|in|of|by|as)\b|到|为/i, 1)[0] ?? ''
+  let subject = detect(direct, objects)
+  const phrase = subject ? direct : text
+  subject ??= detect(phrase, objects)
+  while (subject) {
+    const end = subject.at + subject.token.length
+    const rest = phrase.slice(end, end + 40)
+    const next = detect(rest, objects)
+    if (!next || !/^[ \t]*(?:['’]s|的)?[ \t]*$/i.test(rest.slice(0, next.at))) break
+    subject = { ...next, at: end + next.at }
+  }
+  return subject
+}
+
+function negated(text: string, action: Term) {
+  const before = text.slice(Math.max(0, action.at - 60), action.at)
+  const after = text.slice(action.at + action.token.length, action.at + action.token.length + 60)
+  return (
+    /(?:\b(?:not(?!\s+only\b)|never|don['’]t|disable|disabling|prevent|forbid|stop|disallow|avoid)\b|不要|请勿|禁止|停用|禁用|不应|不允许|不再|避免)[^,.;，。；\n!?！？]{0,40}$/i.test(
+      before,
+    ) || /^[^,.;，。；\n!?！？]{0,40}\b(?:disabled|forbidden|not allowed)\b/i.test(after)
+  )
+}
+
+function proposal(text: string) {
+  let skipDepth = 0
+  return text
+    .split(/\r?\n/)
+    .filter((line) => {
+      const heading = /^ {0,3}(#{1,6})\s+(.+)/.exec(line)
+      if (heading?.[1] && heading[2] && (!skipDepth || heading[1].length <= skipDepth)) {
+        skipDepth = /^(?:context\b|background\b|technical implementation\b|背景|具体实现)/i.test(heading[2])
+          ? heading[1].length
+          : 0
+      }
+      return !skipDepth
+    })
+    .join('\n')
 }
 
 function intent(issue: Issue) {
   const text = clean(issue.body).slice(0, 4000)
-  const body =
-    text.split(/^#{1,6}\s*(?:context|background|technical implementation|背景|具体实现)/im, 1)[0] ?? ''
+  const body = proposal(text)
   const title = clean(issue.title)
-  const find = (vocabulary: Record<string, RegExp>) => detect(title, vocabulary) ?? detect(body, vocabulary)
-  const target = find(targets)
+  const titleAction = detect(title, actions)
+  const bodyAction = detect(body, actions)
+  const action = titleAction ?? bodyAction
+  const subject = subjectIn(title, titleAction) ?? subjectIn(body, bodyAction)
+  const target = detect(title, targets) ?? detect(body, targets)
+  const blocked = !!(
+    (titleAction && negated(title, titleAction)) ||
+    (bodyAction && bodyAction.key === action?.key && negated(body, bodyAction))
+  )
   // An explicit constraint on the result distinguishes a fixed position
   // from briefly appearing first after a sort.
   const persistent =
@@ -54,17 +109,22 @@ function intent(issue: Issue) {
     /\balways\b[^\n.]{0,35}\btop\b|regardless of (?:how )?recent|永久置顶|始终(?:在顶部|置顶)/i.test(
       title + '\n' + body,
     )
-  return { subject: find(objects), action: find(actions), target, persistent, body, text }
+  return { subject, action, target, persistent, body, blocked }
 }
 
 export function featureTerms(issue: Issue, second: boolean): string {
-  const { subject, action, body, target, text } = intent(issue)
+  const { subject, action, body, target } = intent(issue)
   if (!second) {
     if (action && subject && action.token !== subject.token) return action.token + ' ' + subject.token
     return words(issue.title).slice(0, 3).join(' ')
   }
+  // Search for the object separately so "top of the repository list"
+  // also finds proposals phrased as "repositories at the top of the list".
+  const list = body.match(/\btop of the (?:(\w+) )?list\b/i)
   const outcome =
-    target?.key === '置顶' && /\btop of the list\b/i.test(text) ? 'top of the list' : target?.token
+    target?.key === '置顶' && list && (!list[1] || subject?.pattern.test(list[1]))
+      ? 'top of the list'
+      : target?.token
   if (subject && outcome) {
     const objectWord =
       body
@@ -92,6 +152,7 @@ export function featureScorer(issue: Issue) {
     const matches: string[] = [],
       differences: string[] = []
     if (
+      a.blocked !== b.blocked ||
       (a.subject && b.subject && !sameObject) ||
       (a.action && b.action && !compatible && !pinAndFavorite) ||
       (a.target && b.target && !sameGoal)

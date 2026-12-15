@@ -1,6 +1,6 @@
 {
   "name": "issuelens",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "在 GitHub Issue 旁查看处理建议、讨论依据和相似报告。",
   "type": "module",
   "private": true,
@@ -18,6 +18,8 @@
     "format:check": "prettier --check entrypoints lib scripts tests *.config.ts",
     "test": "vitest",
     "test:run": "vitest run",
+    "test:qa": "vitest run --config scripts/qa.mjs",
+    "test:panel": "node tests/qa/panel.mjs",
     "test:e2e": "node tests/e2e/extension.mjs",
     "test:toolbar": "node tests/e2e/toolbar.mjs",
     "test:live": "vitest run --config scripts/live.mjs",

@@ -97,10 +97,14 @@ function follow(link: string | null, path: string) {
   }
 }
 
+// All comment pages must belong to the same successful detail request.
+// Even a refresh within one second can change a comment without changing the count.
+let nextRevision = 0
+
 export async function loadSnapshot(ref: Ref, signal: AbortSignal, force = false): Promise<Snapshot> {
   const path = repoPath(ref) + '/issues/' + ref.number
   // Store the comparison text with this revision so cache hits return the same evidence.
-  const { issue, authorId, previousBody, readAt } = await get(path, { signal, force }, (value) => {
+  const { issue, authorId, previousBody, readAt, revision } = await get(path, { signal, force }, (value) => {
     const current = readIssue(value, ref)
     const before = peek<ReturnType<typeof readIssue> & { previousBody?: string }>(path)
     const sameRevision =
@@ -111,14 +115,14 @@ export async function loadSnapshot(ref: Ref, signal: AbortSignal, force = false)
         : sameRevision
           ? before.previousBody
           : undefined
-    return { ...current, previousBody: baseline, readAt: Date.now() }
+    return { ...current, previousBody: baseline, readAt: Date.now(), revision: String(++nextRevision) }
   })
   signal.throwIfAborted()
   if (!issue.count) return { issue, comments: [], complete: true, previousBody, readAt }
 
   const comments = new Map<number, Comment>()
   const base = path + '/comments'
-  const opts = { signal, force, revision: issue.updated + ':' + issue.count }
+  const opts = { signal, revision }
   const page = async (index: number) => {
     const url = base + '?per_page=100' + (index > 1 ? '&page=' + index : '')
     return get(url, opts, (value, headers) => {

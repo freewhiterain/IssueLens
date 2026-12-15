@@ -17,7 +17,7 @@ pnpm install --frozen-lockfile
 pnpm build
 ```
 
-在扩展管理页加载 `.output/chrome-mv3/`。执行 `pnpm zip` 会重新构建，并生成 `.output/issuelens-0.2.1-chrome.zip`。
+在扩展管理页加载 `.output/chrome-mv3/`。执行 `pnpm zip` 会重新构建，并生成 `.output/issuelens-0.2.2-chrome.zip`。
 
 1. 打开 [Vue #15120](https://github.com/vuejs/core/issues/15120)，在扩展菜单中点击 **IssueLens**。先对照仓库、编号和已读评论数，再查看建议和引用。已关闭的 Issue 会显示处理记录。
 2. 点击 **历史回放**，选「组件更新 · 追问后」，再点右箭头切到「组件更新 · 补充后」。观察同一条报告的建议如何随对话变化。
@@ -34,7 +34,7 @@ pnpm build
 - **核对讨论**。沿原文链接查看首帖、项目成员提问和作者回复。讨论缺页、作者提到已改首帖但无法确认改动时，先提示人工核对。点类型下拉框可手动纠正分类。
 - **判断是否要追问**。缺陷报告会检查复现、步骤、环境、版本和实际表现等信息。展开「报告信息」可按需匹配仓库的 YAML Issue Forms。功能提案优先比较使用场景和希望达到的效果。
 - **查找同仓旧单**。在有检索线索且当前动作适用时，自动查一次。可以修改关键词补搜一次。每轮最多读取 20 条，合并去重后展示最多 3 条并列出差异。忽略某项会重新计算建议。
-- **编辑后复制**。中英文草稿分开编辑。实时内容超过 60 秒时，复制前需刷新。刷新会保留手改内容，依据有变时需核对后再复制。切换到另一条 Issue 或关闭侧栏会清除本次编辑。扩展不会代发评论、打标签或关闭 Issue。
+- **编辑后复制**。中英文草稿分开编辑。读取失败或实时内容超过 60 秒时，复制前需成功刷新。刷新会保留手改内容，依据有变时请选择「使用新草稿」或「保留我的编辑」再复制。切换到另一条 Issue 或关闭侧栏会清除本次编辑。扩展不会代发评论、打标签或关闭 Issue。
 
 ## 数据范围与限制
 
@@ -59,12 +59,14 @@ pnpm dev
 pnpm format:check
 pnpm typecheck
 pnpm test:run
+pnpm test:qa
 pnpm zip
 pnpm exec playwright install chromium
 pnpm test:e2e
+pnpm test:panel
 ```
 
-`pnpm dev` 用于日常开发。测试生产扩展时先执行 `pnpm build` 或 `pnpm zip`，再执行浏览器测试。已有 Playwright Chromium 时，可通过环境变量 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指定可执行文件。截图保存在 `test-results/`。
+`pnpm dev` 用于日常开发。`pnpm test:qa` 运行 53 项离线专项测试。测试生产扩展时先执行 `pnpm build` 或 `pnpm zip`，再执行浏览器测试。`pnpm test:panel` 用合成材料验证 12 条交互流程，把操作记录和截图写入 `test-results/panel/`。已有 Playwright Chromium 时，可通过环境变量 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指定可执行文件。
 
 | 按需执行 | 用途 |
 | --- | --- |

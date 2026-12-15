@@ -11,6 +11,7 @@ interface Load {
   pages: SearchPage[]
   error?: string
   hint?: string
+  formHint?: string
   extra?: boolean
 }
 const initial: Load = { pages: [] }
@@ -25,6 +26,7 @@ export function useReview(ref: Ref, demo: Scenario | undefined, visible: boolean
   const [confirmed, confirm] = useState<number>()
   const pending = useRef<AbortController | null>(null)
   const refreshed = useRef(0)
+  const checkedForm = useRef(false)
   const ready = useRef<{ kind?: Kind; readAt: number } | null>(null)
   const active = !!demo || visible
   const { repo, number } = ref
@@ -33,6 +35,19 @@ export function useReview(ref: Ref, demo: Scenario | undefined, visible: boolean
     pending.current?.abort()
     pending.current = new AbortController()
     return pending.current.signal
+  }
+
+  async function checkForm(snapshot: Snapshot, signal: AbortSignal): Promise<Partial<Load>> {
+    try {
+      const form = await loadTemplate(snapshot.issue, signal)
+      if (signal.aborted) return {}
+      checkedForm.current = !!form
+      return form
+        ? { snapshot: { ...snapshot, template: form }, formHint: undefined }
+        : { formHint: '未找到与当前报告明确匹配的表单，继续使用通用检查。' }
+    } catch (e) {
+      return { formHint: '仓库表单检查失败，暂用通用检查。' + message(e) }
+    }
   }
 
   useEffect(() => {
@@ -51,17 +66,21 @@ export function useReview(ref: Ref, demo: Scenario | undefined, visible: boolean
     ready.current = null
     ignore([])
     confirm(undefined)
-    update({ busy: 'read', error: undefined, hint: undefined, extra: false, pages: [] })
+    update({ busy: 'read', hint: undefined, extra: false, pages: [] })
     async function work() {
       try {
-        const snapshot = demo?.snapshot ?? (await loadSnapshot({ repo, number }, signal, force))
+        const fresh = demo?.snapshot ?? (await loadSnapshot({ repo, number }, signal, force))
         if (signal.aborted) return
+        // Only re-match forms the user explicitly checked for this issue.
+        const form = !demo && checkedForm.current ? await checkForm(fresh, signal) : {}
+        if (signal.aborted) return
+        const snapshot = form.snapshot ?? fresh
         const kind = override ?? inferKind(snapshot.issue)
         const local = analyze(snapshot, [], kind)
         const spec = suggest(snapshot.issue, kind)
         const allow = ['ask_for_info', 'reproduce', 'review_proposal'].includes(local.action)
         const readAt = snapshot.readAt ?? Date.now()
-        update({ snapshot, seen: readAt, busy: undefined })
+        update({ snapshot, seen: readAt, busy: undefined, error: undefined, formHint: form.formHint })
         if (!demo && spec && allow) {
           update({ busy: 'lookup' })
           try {
@@ -102,7 +121,7 @@ export function useReview(ref: Ref, demo: Scenario | undefined, visible: boolean
   }, [snapshot, override, demo, load.pages, load.extra, ignored, confirmed])
 
   async function more(terms: string) {
-    if (!snapshot || load.busy || !visible || load.extra) return
+    if (!snapshot || load.busy || load.error || !visible || load.extra) return
     if (demo) {
       update({ extra: true })
       return
@@ -120,22 +139,11 @@ export function useReview(ref: Ref, demo: Scenario | undefined, visible: boolean
   }
 
   async function template() {
-    if (!snapshot || demo || load.busy || !visible) return
+    if (!snapshot || demo || load.busy || load.error || !visible) return
     const signal = next()
-    update({ busy: 'template', hint: undefined })
-    try {
-      const form = await loadTemplate(snapshot.issue, signal)
-      if (!signal.aborted)
-        update(
-          form
-            ? { snapshot: { ...snapshot, template: form } }
-            : { hint: '未找到与当前报告明确匹配的表单，继续使用通用检查。' },
-        )
-    } catch (e) {
-      if (!signal.aborted) update({ hint: message(e) })
-    } finally {
-      if (!signal.aborted) update({ busy: undefined })
-    }
+    update({ busy: 'template', formHint: undefined })
+    const result = await checkForm(snapshot, signal)
+    if (!signal.aborted) update({ ...result, busy: undefined })
   }
 
   return {
