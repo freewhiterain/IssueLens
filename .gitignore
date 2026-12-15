@@ -1,0 +1,9 @@
+node_modules/
+.wxt/
+.output/
+coverage/
+test-results/
+.env*
+*.log
+.DS_Store
+artifacts/

@@ -1,0 +1,122 @@
+import type { Comment, Snapshot } from '../types'
+import { extract, type Facts, type Field, type Material } from './material'
+
+type Request = {
+  source: Comment
+  fields: Set<Field>
+  versionOf?: string
+  reply?: Comment
+}
+
+const versionTarget =
+  /\b(node|npm|pnpm|yarn|typescript|vite|vue|react|python)(?:\.js)?\s*(?:version|版本)|version of (node|npm|pnpm|yarn|typescript|vite|vue|react|python)\b/i
+
+function versionMatches(version: string, target?: string) {
+  return (
+    !target ||
+    new RegExp('\\b' + target + '(?:\\.js)?(?:\\s+version)?[:：@ =^~]*v?\\d+\\.\\d+', 'i').test(version)
+  )
+}
+
+function askedFor(text: string): Field[] {
+  const prompt =
+    /\b(?:could you|can you|would you|please|provide|share|post|attach|need|what|which|send|can we get)\b|请|能否|可以.{0,6}[吗么]|可否|需要|提供|补充|什么版本|哪个版本/i
+  if (!prompt.test(text)) return []
+  const fields: Field[] = []
+  if (
+    /\brepro(?:duction|ducer)?\b|minimal (?:example|demo|sample|repo|project)|codesandbox|stackblitz|最小.{0,3}(?:复现|重现|示例)|复现(?:项目|链接|示例)/i.test(
+      text,
+    )
+  )
+    fields.push('repro')
+  if (/\bsteps?\b|how to reproduce|步骤|复现方法|启动命令/i.test(text)) fields.push('steps')
+  if (/\bversions?\b|版本/i.test(text)) fields.push('version')
+  if (/\b(?:environment|OS|browser)\b|环境|操作系统|浏览器/i.test(text)) fields.push('env')
+  if (/\blogs?\b|stack trace|error message|日志|堆栈|报错信息/i.test(text)) fields.push('logs')
+  if (/\bexpect(?:ed)?\b|预期|期望/i.test(text)) fields.push('expected')
+  if (/\bactual(?:ly)?\b|实际表现|实际结果/i.test(text)) fields.push('actual')
+  return fields
+}
+
+const edited =
+  /(?:updated|edited|changed|added).{0,40}(?:initial|original|first|description|issue body)|(?:initial post|original (?:post|issue)|first post|description|issue body).{0,30}(?:updated|edited|changed)|(?:已更新|已改|已补充|更新了|修改了).{0,6}(?:首帖|原文|正文|原帖|描述)|(?:首帖|原帖|正文|描述).{0,6}(?:更新|修改|补充)/i
+const thanksOnly =
+  /^(?:(?:ok(?:ay)?|thanks?(?: a lot)?|thank you|got it|收到|好的|谢谢|感谢|明白)[\s,，。.!！]*)+$/i
+const trustedBot = /^(?:github-actions(?:\[bot\])?|vscodebot|vue-bot)$/i
+
+export function readDiscussion(snapshot: Snapshot, initial: Material) {
+  const facts: Facts = { ...initial.facts }
+  const comments = [...snapshot.comments].sort((a, b) => a.created.localeCompare(b.created) || a.id - b.id)
+  let request: Request | undefined
+  let supplement: Comment | undefined
+  let revision: Comment | undefined
+  let conflict: Comment | undefined
+  let maintainer: Comment | undefined
+  for (const c of comments) {
+    const member = c.role === 'member'
+    if (member) maintainer = c
+    if (
+      !member &&
+      c.role !== 'author' &&
+      c.role !== 'other' &&
+      !(c.role === 'bot' && trustedBot.test(c.author))
+    )
+      continue
+    const { facts: supplied, voice, hasImage, hasCode } = extract(c.body)
+    if (member || c.role === 'bot') {
+      const asked = askedFor(voice)
+      if (asked.length) {
+        // An earlier update cannot satisfy a new request made after it.
+        revision = undefined
+        conflict = undefined
+        request ??= { fields: new Set<Field>(), source: c }
+        if (member) request.source = c
+        const target = voice.match(versionTarget)
+        if (target) request.versionOf = target[1] ?? target[2]
+        for (const field of asked) request.fields.add(field)
+        request.reply = undefined
+      }
+      continue
+    }
+    if (c.role === 'other') {
+      // Never attribute a second reporter's version to the first.
+      if (
+        request &&
+        supplied.version &&
+        facts.version &&
+        supplied.version !== facts.version &&
+        /same (?:issue|problem|error)|同样|也遇到/i.test(voice)
+      )
+        conflict = c
+      continue
+    }
+
+    if (edited.test(voice)) {
+      revision = c
+      if (request && snapshot.previousBody !== undefined) {
+        const before = extract(snapshot.previousBody).facts
+        for (const field of request.fields) {
+          if (field === 'version' && !versionMatches(initial.facts.version ?? '', request.versionOf)) continue
+          if (initial.facts[field] && initial.facts[field] !== before[field]) request.fields.delete(field)
+        }
+      }
+    }
+    if (Object.values(supplied).some(Boolean)) {
+      Object.assign(facts, supplied)
+      supplement = c
+    }
+    if (!request || thanksOnly.test(voice.trim())) continue
+    for (const field of request.fields) {
+      if (field === 'version' && !versionMatches(supplied.version ?? '', request.versionOf)) continue
+      if (supplied[field]) request.fields.delete(field)
+    }
+    if (!request.fields.size) {
+      supplement = c
+      request = undefined
+      conflict = undefined
+    } else if (voice.trim() || hasImage || hasCode || supplement === c) {
+      request.reply = c
+    }
+  }
+  return { facts, request, supplement, revision, conflict, maintainer }
+}
