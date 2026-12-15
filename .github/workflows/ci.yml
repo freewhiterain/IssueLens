@@ -30,4 +30,5 @@ jobs:
         with:
           name: issuelens-chrome
           path: .output/*-chrome.zip
+          include-hidden-files: true
           if-no-files-found: error
