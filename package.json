@@ -1,6 +1,6 @@
 {
   "name": "issuelens",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "在 GitHub Issue 旁查看处理建议、讨论依据和相似报告。",
   "type": "module",
   "private": true,

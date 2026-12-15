@@ -41,7 +41,14 @@ export type Action =
   | 'reproduce'
   | 'review_proposal'
   | 'route_question'
-export type Evidence = { id: string; label: string; excerpt: string; url: string }
+export type Reproduction = { example?: true; steps?: string; expected?: string; actual?: string }
+export type Evidence = {
+  id: string
+  label: string
+  excerpt: string
+  url: string
+  reproduction?: Reproduction
+}
 export type Match = {
   issue: Issue
   tier: 'compare' | 'reference'

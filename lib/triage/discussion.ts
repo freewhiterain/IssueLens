@@ -138,5 +138,5 @@ export function readDiscussion(snapshot: Snapshot, initial: Material) {
   const trigger = sources.get('repro') ?? sources.get('steps')
   if (trigger) supplements.add(trigger)
   for (const source of Array.from(sources.values()).reverse()) supplements.add(source)
-  return { facts, request, supplements: [...supplements], answered, revision, conflict, maintainer }
+  return { facts, sources, request, supplements: [...supplements], answered, revision, conflict, maintainer }
 }

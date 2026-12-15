@@ -40,6 +40,30 @@ const yaml = [
 
 const state = {}
 const external = []
+const aiUrl = 'http://127.0.0.1:11434/api/generate'
+const revised = 'Could you send a minimal reproduction and the steps to trigger the save failure?'
+async function openAssistant(p, draft) {
+  await p.evaluate(() => {
+    chrome.permissions.request = async ({ origins }) =>
+      origins?.length === 1 && origins[0] === 'http://127.0.0.1/*'
+  })
+  const requests = []
+  await p.route(aiUrl, (route) => {
+    requests.push(route.request().postData())
+    const response = JSON.stringify({
+      summary: '保存文档失败。',
+      points: [{ text: '报告未提供复现步骤。', evidenceIds: ['issue'] }],
+      draft,
+    })
+    return route.fulfill({ json: { done: true, done_reason: 'stop', response } })
+  })
+  await p.locator('summary').filter({ hasText: '用本机 AI 整理' }).click()
+  await p.getByRole('button', { name: '用 AI 整理', exact: true }).click()
+  await p.getByText('AI 整理 · 需核对', { exact: true }).waitFor()
+  assert.equal(requests.length, 1)
+  return requests[0]
+}
+
 function discussion(count, thanks = false) {
   const created = '2026-02-01T01:00:00Z'
   return Array.from({ length: count }, (_, index) => {
@@ -369,6 +393,58 @@ try {
         }
       },
     )
+  }
+  await scenario('P13-ai-unchanged', short, async ({ p, text, button }) => {
+    await button('中文').click()
+    const original = await text.inputValue()
+    await openAssistant(p, original)
+    assert.equal(await button('替换当前草稿').count(), 0)
+    assert(await p.getByText(/与原稿一致/).isVisible())
+    assert.equal(await text.inputValue(), original)
+  })
+  await scenario('P14-ai-keeps-edits', short, async ({ p, text, button }) => {
+    const original = await text.inputValue()
+    const manual = 'Manually edited reply'
+    await text.fill(manual)
+    const payload = await openAssistant(p, original.replaceAll(' ', '  \n '))
+    assert(!payload.includes(manual))
+    assert(payload.includes(original))
+    assert.equal(await button('替换当前草稿').count(), 0)
+    assert(await p.getByText(/与原稿一致/).isVisible())
+    assert.equal(await text.inputValue(), manual)
+  })
+  await scenario('P15-ai-explicit-replace', short, async ({ p, text, button }) => {
+    const manual = revised.replace('send a', 'send  a')
+    await text.fill(manual)
+    await openAssistant(p, revised)
+    const replace = button('替换当前草稿')
+    assert.equal(await replace.count(), 0)
+    assert(await p.getByText(/与当前草稿一致/).isVisible())
+    assert.equal(await text.inputValue(), manual)
+    await text.fill('My own reply')
+    await replace.waitFor()
+    assert.equal(await text.inputValue(), 'My own reply')
+    await replace.click()
+    assert.equal(await text.inputValue(), revised)
+    assert.equal(await replace.count(), 0)
+  })
+  for (const cancel of [false, true]) {
+    await scenario(cancel ? 'P17-ai-cancel' : 'P16-ai-retry-failed', short, async ({ p, text, button }) => {
+      await text.fill('Keep this edit')
+      await openAssistant(p, revised)
+      assert(await button('替换当前草稿').isVisible())
+      // A cancelled request stays pending until the browser aborts it.
+      await p.route(aiUrl, (route) => (cancel ? undefined : route.fulfill({ status: 503, json: {} })))
+      const request = p.waitForRequest(aiUrl)
+      await button('用 AI 整理').click()
+      await request
+      if (cancel) await button('取消整理').click()
+      else await p.getByText(/HTTP 503/).waitFor()
+      await button('用 AI 整理').waitFor()
+      assert.equal(await button('替换当前草稿').count(), 0)
+      assert.equal(await p.getByText('AI 整理 · 需核对', { exact: true }).count(), 0)
+      assert.equal(await text.inputValue(), 'Keep this edit')
+    })
   }
 } finally {
   await ctx.close()

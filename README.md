@@ -17,7 +17,7 @@ pnpm install --frozen-lockfile
 pnpm build
 ```
 
-在扩展管理页加载 `.output/chrome-mv3/`。执行 `pnpm zip` 会重新构建，并生成 `.output/issuelens-0.2.2-chrome.zip`。
+在扩展管理页加载 `.output/chrome-mv3/`。执行 `pnpm zip` 会重新构建，并生成 `.output/issuelens-0.2.3-chrome.zip`。
 
 1. 打开 [Vue #15120](https://github.com/vuejs/core/issues/15120)，在扩展菜单中点击 **IssueLens**。先对照仓库、编号和已读评论数，再查看建议和引用。已关闭的 Issue 会显示处理记录。
 2. 点击 **历史回放**，选「组件更新 · 追问后」，再点右箭头切到「组件更新 · 补充后」。观察同一条报告的建议如何随对话变化。
@@ -50,7 +50,9 @@ pnpm build
 
 核心路径不依赖模型。需要额外整理时，先按 [Ollama 配置说明](https://docs.ollama.com/faq)关闭云功能，将侧栏设置里显示的扩展来源加入 `OLLAMA_ORIGINS`，并在设置填写已安装的本地模型名，默认值为 `qwen3-vl:8b`。
 
-实时模式下展开「用本机 AI 整理」，预览拟发送的摘要、证据片段和适用的基础草稿。点击后才请求本机访问权限，目标固定为 `http://127.0.0.1:11434/api/generate`。程序尝试遮盖常见敏感内容，仍需自行核对预览。取消、超时、引用编号不合法或模型不可用时保留规则建议。已用本机模型验证中英文草稿和无需再追问的场景，详见[验证记录](./docs/验证记录.md)。
+实时模式下展开「用本机 AI 整理」，预览拟发送的摘要、证据片段和适用的基础草稿。复测时还会列出对应来源中的操作步骤、预期与实际结果。程序尝试遮盖常见敏感内容，仍需自行核对预览。点击后才请求本机访问权限，目标固定为 `http://127.0.0.1:11434/api/generate`。
+
+手工编辑只保存在当前工作区。模型返回的草稿与原稿或编辑区内容相同时，侧栏会提示一致并隐藏替换按钮。取消、超时、关键引文缺失或模型不可用时保留规则建议。请对照原文核实模型表述。实测情况见[验证记录](./docs/验证记录.md)。
 
 ## 开发与测试
 
@@ -66,7 +68,7 @@ pnpm test:e2e
 pnpm test:panel
 ```
 
-`pnpm dev` 用于日常开发。`pnpm test:qa` 运行 53 项离线专项测试。测试生产扩展时先执行 `pnpm build` 或 `pnpm zip`，再执行浏览器测试。`pnpm test:panel` 用合成材料验证 12 条交互流程，把操作记录和截图写入 `test-results/panel/`。已有 Playwright Chromium 时，可通过环境变量 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指定可执行文件。
+`pnpm dev` 用于日常开发。`pnpm test:qa` 运行 53 项离线专项测试。测试生产扩展时先执行 `pnpm build` 或 `pnpm zip`，再执行浏览器测试。`pnpm test:panel` 用合成材料验证 17 条交互流程，把操作记录和截图写入 `test-results/panel/`。已有 Playwright Chromium 时，可通过环境变量 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指定可执行文件。
 
 | 按需执行 | 用途 |
 | --- | --- |

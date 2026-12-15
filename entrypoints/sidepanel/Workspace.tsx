@@ -441,6 +441,7 @@ function Document({ review, context }: { review: Review; context: Props }) {
               model={prefs.model}
               lang={lang}
               analysis={analysis}
+              currentDraft={text}
               apply={revise}
             />
           </Block>

@@ -3,15 +3,24 @@ import { Sparkles } from 'lucide-react'
 import type { Analysis } from '../../lib/types'
 import { endpoint, inputFor, localOrigin, organize, type Notes } from '../../lib/ai'
 
+function normalizeDraft(value: string) {
+  return value
+    .trim()
+    .replace(/\s+/g, ' ')
+    .replace(/(?<=\p{Script=Han}) | (?=\p{Script=Han})/gu, '')
+}
+
 export function Assistant({
   model,
   lang,
   analysis,
+  currentDraft,
   apply,
 }: {
   model: string
   lang: 'zh' | 'en'
   analysis: Analysis
+  currentDraft: string
   apply: (v: string) => void
 }) {
   const [notes, setNotes] = useState<Notes>()
@@ -19,14 +28,20 @@ export function Assistant({
   const [busy, loading] = useState(false)
   const ctrl = useRef<AbortController | null>(null)
   const input = inputFor(analysis, lang)
+  // Keep manual edits local. Compare them only when presenting the response.
+  const proposed = normalizeDraft(notes?.draft ?? '')
+  const unchanged = proposed === normalizeDraft(input.draft)
+  const matchesEditor = proposed === normalizeDraft(currentDraft)
   useEffect(() => () => ctrl.current?.abort(), [])
   async function run() {
     fail('')
+    setNotes(undefined)
     loading(true)
     const task = new AbortController()
     ctrl.current = task
     try {
       const granted = await chrome.permissions.request({ origins: [localOrigin] })
+      if (task.signal.aborted) return
       if (!granted) {
         fail('未授权访问本机服务，仍可使用规则建议。')
         return
@@ -86,14 +101,19 @@ export function Assistant({
               })}
             </p>
           ))}
-          {notes.draft && (
-            <>
-              <p>{notes.draft}</p>
-              <button className="secondary" onClick={() => apply(notes.draft)}>
-                替换当前草稿
-              </button>
-            </>
-          )}
+          {notes.draft &&
+            (unchanged || matchesEditor ? (
+              <p className="muted" role="status">
+                {unchanged ? 'AI 草稿与原稿一致。' : 'AI 草稿与当前草稿一致。'}
+              </p>
+            ) : (
+              <>
+                <p>{notes.draft}</p>
+                <button className="secondary" onClick={() => apply(notes.draft)}>
+                  替换当前草稿
+                </button>
+              </>
+            ))}
         </div>
       )}
     </div>

@@ -55,7 +55,15 @@ const envPattern = /\b(?:windows|linux|macos|os x|ubuntu|debian|android|ios|fire
 const diagnostic =
   /\b(?:[A-Za-z]*Error(?:\s*:|\s+at\b)|exception\b|\[?warn(?:ing)?\]?:|[a-z]+ is not a function|port is already in use|imported from external module|cannot find module|build was canceled)|报错[：:]|错误[：:]|异常[：:]/
 const stepsPattern =
-  /(?:\b(?:npm|pnpm|yarn|bun|npx)\s+(?:run |install|add\b|start|dev|build|test)|\b(?:steps? to reproduce|click|press|double-click|navigate to|open the|run the|run `|execute `)\b|点击|运行|执行|按下|重现方法|依次打开|启动命令)/i
+  /(?:\b(?:npm|pnpm|yarn|bun|npx)\s+(?:run |install|add\b|start|dev|build|test)|\b(?:steps? to reproduce|click|press|double-click|navigate to|open the|run the|run `|execute `)\b|点击|按下|重现方法|依次打开)/i
+// 运行环境 and 运行时 describe context. Require a command or an object after the verb.
+const runPattern =
+  /(?:(?:运行|执行)了?|启动命令[是为]?)\s*[:：=]?\s*(?:[a-z_]|\.*[\\/]|(?:以下|上述|这条|该)?(?:命令|脚本|程序|项目|示例|代码|测试|应用|构建|任务|客户端|服务端))/i
+
+function isStep(line: string) {
+  return stepsPattern.test(line) || runPattern.test(line)
+}
+
 const placeholder =
   /^(?:reproduction url|your (?:code|steps) here|paste (?:logs?|here)|https?:\/\/(?:example\.com|vite\.new)\/?)$/i
 
@@ -149,7 +157,7 @@ export function extract(body: string, source: 'report' | 'comment' = 'report'): 
         continue
       case 'ordered_list_close':
         orderedDepth--
-        if (orderedDepth === 0 && ordered.some((line) => stepsPattern.test(line))) steps.push(...ordered)
+        if (orderedDepth === 0 && ordered.some(isStep)) steps.push(...ordered)
         continue
       case 'heading_open':
         inHeading = true
@@ -198,7 +206,7 @@ export function extract(body: string, source: 'report' | 'comment' = 'report'): 
     const desc = value.replace(/!\[[^\]]*\]\([^)]*\)/g, '').trim()
     if (!desc) continue
     if (heading) sections.set(heading.toLowerCase(), compact(desc))
-    if ((field === 'steps' || (!field && orderedDepth)) && (!code || stepsPattern.test(first))) {
+    if ((field === 'steps' || (!field && orderedDepth)) && (!code || isStep(first))) {
       const sequence = field === 'steps' ? steps : ordered
       for (const line of lines) {
         if (/^(?:expected|actual|预期(?:结果)?|实际(?:结果|表现)?)\s*[:：]/i.test(line)) break
@@ -234,7 +242,7 @@ export function extract(body: string, source: 'report' | 'comment' = 'report'): 
         if (key) facts[key] ??= compact(version)
       }
       if (envPattern.test(line)) facts.env ??= compact(line)
-      if (stepsPattern.test(line)) facts.steps ??= compact(line)
+      if (isStep(line)) facts.steps ??= compact(line)
       // A supplementary report often gives both observations on one line.
       // Keep each observation in its own field for the reproduction checklist.
       const measures = line.split(

@@ -155,10 +155,16 @@ export function analyze(snapshot: Snapshot, matches: Match[], override?: Kind, c
   const { issue } = snapshot
   const initial = extract(issue.body)
   const kind = override ?? classify(issue, initial)
-  const { facts, request, supplements, answered, conflict, maintainer, revision } = readDiscussion(
-    snapshot,
-    initial,
-  )
+  const {
+    facts,
+    sources: fieldSources,
+    request,
+    supplements,
+    answered,
+    conflict,
+    maintainer,
+    revision,
+  } = readDiscussion(snapshot, initial)
   const complete = snapshot.complete && snapshot.comments.length === issue.count
   const fields = describeFields(kind, facts, initial, complete)
   const proposed = kind === 'feature' ? fields.find((f) => f.name === '预期效果')?.detail : undefined
@@ -329,6 +335,19 @@ export function analyze(snapshot: Snapshot, matches: Match[], override?: Kind, c
     )
   }
   if (answered && supplements.length < 2) evidence.splice(1, 0, prompt(answered))
+  // Keep each detail with the post that supplied it. Never fall back to
+  // citing the issue for a comment outside the displayed evidence list.
+  for (const field of ['repro', 'steps', 'expected', 'actual'] as const) {
+    const detail = facts[field]
+    if (!detail) continue
+    const source = fieldSources.get(field)
+    const id = source ? 'c' + source.id : 'issue'
+    const item = evidence.find((e) => e.id === id)
+    if (!item) continue
+    item.reproduction ??= {}
+    if (field === 'repro') item.reproduction.example = true
+    else item.reproduction[field] = detail
+  }
   return result(
     'reproduce',
     supplements.length || answered ? '用补充材料复测' : '按报告尝试复现',
